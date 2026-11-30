@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.AndroidClean" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+    <color name="bg">#FFF7F9FC</color>
+    <color name="brand">#FF0B6E4F</color>
+</resources>
