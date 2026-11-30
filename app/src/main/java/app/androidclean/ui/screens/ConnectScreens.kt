@@ -83,6 +83,10 @@ fun WelcomeScreen(onPick: (GuideKind) -> Unit, onWallpapers: () -> Unit, vm: Mai
     val services by vm.services.collectAsState()
     DisposableEffect(Unit) { vm.startDiscovery(); onDispose { } }
     val known = services.filter { it.kind != AdbService.Kind.PAIRING }
+    val ctx = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val crashFile = remember { app.androidclean.AndroidCleanApp.crashFile(ctx.applicationContext as android.app.Application) }
+    var crash by remember { mutableStateOf(crashFile.takeIf { it.exists() }?.readText()) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -98,6 +102,19 @@ fun WelcomeScreen(onPick: (GuideKind) -> Unit, onWallpapers: () -> Unit, vm: Mai
                     "See every app on a phone, TV or car screen. Find the ads, the risky ones and the junk, then clean it up safely. Everything can be restored.",
                     style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+        if (crash != null) {
+            item {
+                SectionCard(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+                    SectionTitle("Android Clean closed unexpectedly last time", "Copy the details and send them to the developer so it can be fixed.")
+                    Text(crash!!.lineSequence().take(6).joinToString("\n"), style = MaterialTheme.typography.bodySmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, maxLines = 6)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(crash!!)) }) { Text("Copy details") }
+                        TextButton(onClick = { crashFile.delete(); crash = null }) { Text("Dismiss") }
+                    }
+                }
             }
         }
         if (known.isNotEmpty()) {

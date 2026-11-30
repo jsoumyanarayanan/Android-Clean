@@ -73,7 +73,7 @@ class DeviceRepository(
         val db = uad.get()
 
         progress("Reading every installed package", 0.15f)
-        val raw = DumpsysParser.parsePackages(adb.shell("dumpsys package packages"))
+        val raw = adb.shellLines("dumpsys package packages") { DumpsysParser.parsePackages(it) }
         // Fallback for devices where the dump is empty or restricted.
         val all = if (raw.isNotEmpty()) raw.toMutableMap() else mutableMapOf<String, RawPackage>().apply {
             val sys = DumpsysParser.packageList(adb.shell("pm list packages -s"))
@@ -91,8 +91,12 @@ class DeviceRepository(
 
         progress("Looking for ad SDKs and trackers", 0.45f)
         val components = mutableMapOf<String, MutableSet<String>>()
-        DumpsysParser.parseComponents(adb.shell("dumpsys package providers"), components)
-        DumpsysParser.parseComponents(adb.shell("dumpsys package r"), components)
+        // These dumps can be tens of MB on Android 14/15. Let the device cut them down to
+        // unique "pkg/class" names first, then stream what's left.
+        val pick = " 2>/dev/null | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.\$]+' | sort -u"
+        for (cmd in listOf("dumpsys package providers", "dumpsys package r")) {
+            runCatching { adb.shellLines(cmd + pick) { DumpsysParser.parseComponents(it, components) } }
+        }
 
         progress("Checking special access (accessibility, admin, notifications)", 0.7f)
         val access = Classifier.SpecialAccess(

@@ -26,7 +26,11 @@ object DumpsysParser {
     fun indentOf(line: String): Int = line.indexOfFirst { it != ' ' }.let { if (it < 0) line.length else it }
 
     /** Parses the "Packages:" section of `dumpsys package packages`. */
-    fun parsePackages(text: String, userId: Int = 0): Map<String, RawPackage> {
+    fun parsePackages(text: String, userId: Int = 0): Map<String, RawPackage> =
+        parsePackages(text.lineSequence(), userId)
+
+    /** Streaming variant: lines are consumed one at a time, so huge dumps never sit in memory. */
+    fun parsePackages(lines: Sequence<String>, userId: Int = 0): Map<String, RawPackage> {
         val out = LinkedHashMap<String, RawPackage>()
         var cur: RawPackage? = null
         var started = false
@@ -34,7 +38,7 @@ object DumpsysParser {
         var sectionIndent = 0
         var currentUser = -1
 
-        for (raw in text.lineSequence()) {
+        for (raw in lines) {
             val line = raw.trimEnd()
             if (line.isEmpty()) continue
             val indent = indentOf(line)
@@ -109,8 +113,11 @@ object DumpsysParser {
      * Collects component class names per package from any dumpsys output that prints
      * "pkg/class" pairs (resolver tables, provider list). Relative names (".Foo") are expanded.
      */
-    fun parseComponents(text: String, into: MutableMap<String, MutableSet<String>> = mutableMapOf()): MutableMap<String, MutableSet<String>> {
-        for (m in component.findAll(text)) {
+    fun parseComponents(text: String, into: MutableMap<String, MutableSet<String>> = mutableMapOf()): MutableMap<String, MutableSet<String>> =
+        parseComponents(text.lineSequence(), into)
+
+    fun parseComponents(lines: Sequence<String>, into: MutableMap<String, MutableSet<String>> = mutableMapOf()): MutableMap<String, MutableSet<String>> {
+        for (line in lines) for (m in component.findAll(line)) {
             val pkg = m.groupValues[1]
             if (!pkg.contains('.')) continue
             var cls = m.groupValues[2]

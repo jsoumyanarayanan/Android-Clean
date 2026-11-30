@@ -21,8 +21,34 @@ class AndroidCleanApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashLog()
         session = Session(this)
     }
+
+    /** Saves the stack trace of any crash so the next launch can show it. */
+    private fun installCrashLog() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                crashFile(this).writeText(
+                    "Android Clean ${BuildConfigInfo.version(this)} on ${android.os.Build.MODEL} " +
+                        "(Android ${android.os.Build.VERSION.RELEASE})\nThread: ${thread.name}\n\n" +
+                        error.stackTraceToString().take(12_000)
+                )
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    companion object {
+        fun crashFile(app: Application) = java.io.File(app.filesDir, "last_crash.txt")
+    }
+}
+
+private object BuildConfigInfo {
+    fun version(app: Application): String = runCatching {
+        app.packageManager.getPackageInfo(app.packageName, 0).versionName
+    }.getOrNull() ?: "?"
 }
 
 /** App-wide singletons. Lives as long as the process. */

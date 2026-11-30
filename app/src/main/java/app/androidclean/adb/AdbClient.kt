@@ -63,6 +63,21 @@ class AdbClient(context: Context) {
         }
     }
 
+    /**
+     * Runs a shell command and hands its output to [block] line by line.
+     * Use this for big dumps: nothing is buffered beyond the current line.
+     */
+    suspend fun <R> shellLines(command: String, block: (Sequence<String>) -> R): R = withContext(Dispatchers.IO) {
+        val stream = mgr.openStream("shell:$command")
+        try {
+            val reader = stream.openInputStream().bufferedReader(Charsets.UTF_8)
+            val lines = generateSequence { try { reader.readLine() } catch (e: IOException) { null } }
+            block(lines)
+        } finally {
+            runCatching { stream.close() }
+        }
+    }
+
     /** Runs a command and returns (output, exitCode). */
     suspend fun shellWithCode(command: String): Pair<String, Int> {
         val marker = "__AC_RC__"
