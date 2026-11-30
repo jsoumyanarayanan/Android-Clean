@@ -40,19 +40,18 @@ import kotlin.math.abs
 
 @Composable
 fun AppIcon(app: AppInfo, repo: DeviceRepository, local: Boolean, size: Dp = 44.dp) {
-    val model by produceState<Any?>(null, app.packageName, app.label) {
+    val model by produceState<Any?>(null, app.packageName, app.iconStamp) {
         value = withContext(Dispatchers.IO) {
-            val f = repo.iconFile(app.packageName)
-            when {
-                f.exists() -> f
-                local -> repo.localIcon(app.packageName)
-                else -> null
-            }
+            // Same app installed on this phone -> use its icon straight away.
+            repo.localIcon(app.packageName)
+                ?: repo.iconFile(app.packageName).takeIf { it.exists() }
         }
     }
     if (model != null) {
         AsyncImage(
-            model = model, contentDescription = null, contentScale = ContentScale.Fit,
+            model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                .data(model).memoryCacheKey("${app.packageName}@${app.iconStamp}").build(),
+            contentDescription = null, contentScale = ContentScale.Fit,
             modifier = Modifier.size(size).clip(RoundedCornerShape(size / 4)),
         )
     } else {

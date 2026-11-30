@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.os.Build
 import app.androidclean.adb.AdbClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
@@ -107,13 +108,26 @@ class DeviceRepository(
                 .map { it.trim() }.filter { safePkg.matches(it) && it.contains('.') }.toSet(),
         )
 
+        // "package:/data/app/~~x==/com.foo-y==/base.apk=com.foo" -> APK path per package
+        val apkPaths = HashMap<String, String>()
+        runCatching {
+            adb.shellLines("pm list packages -f -u") { lines ->
+                lines.forEach { l ->
+                    val t = l.trim().removePrefix("package:")
+                    val i = t.lastIndexOf('=')
+                    if (i > 0) apkPaths[t.substring(i + 1)] = t.substring(0, i)
+                }
+            }
+        }
+
         progress("Classifying ${all.size} apps", 0.85f)
         val pm = context.packageManager
         val apps = withContext(Dispatchers.Default) {
             all.values.map { p ->
-                val label = labelPrefs.getString(p.name, null)
-                    ?: if (device.isThisPhone) localLabel(pm, p.name) else null
+                // Same app installed on this phone? Then its name is right here.
+                val label = labelPrefs.getString(p.name, null) ?: localLabel(pm, p.name)
                 Classifier.classify(p, db[p.name], components[p.name].orEmpty(), access, label)
+                    .copy(apkPath = apkPaths[p.name])
             }.sortedWith(compareBy({ !it.installed }, { it.isSystem }, { it.displayName.lowercase() }))
         }
         progress("Done", 1f)
@@ -132,11 +146,71 @@ class DeviceRepository(
     fun localIcon(pkg: String): android.graphics.drawable.Drawable? =
         runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
 
+    private val identity = AppIdentity(context, adb)
+
+    fun onNewConnection() = identity.reset()
+
+    fun isLocal(pkg: String): Boolean = runCatching {
+        @Suppress("DEPRECATION")
+        context.packageManager.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES); true
+    }.getOrDefault(false)
+
+    /** Apps whose name or icon we still have to read from the device. */
+    fun needsIdentity(a: AppInfo): Boolean =
+        !isLocal(a.packageName) && (labelPrefs.getString(a.packageName, null) == null || !iconFile(a.packageName).exists())
+
     /**
-     * For a remote device, copy the app's APK over ADB and read its real name and icon.
-     * Cached, so this only happens once per app.
+     * Reads real names and icons for every app that isn't also on this phone.
+     * Runs a few at a time; each result is cached and reported through [onResult].
+     */
+    suspend fun resolveIdentities(
+        apps: List<AppInfo>,
+        onProgress: (done: Int, total: Int) -> Unit,
+        onResult: (pkg: String, label: String?, iconSaved: Boolean) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val todo = apps.filter { it.apkPath != null && needsIdentity(it) }
+            .sortedWith(compareBy({ !it.installed }, { it.isSystem }))
+        if (todo.isEmpty()) return@withContext
+        val gate = kotlinx.coroutines.sync.Semaphore(3)
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        onProgress(0, todo.size)
+        kotlinx.coroutines.coroutineScope {
+            todo.forEach { a ->
+                launch {
+                    gate.acquire()
+                    try {
+                        val id = runCatching { identity.read(a.packageName, a.apkPath!!) }.getOrNull()
+                        var saved = false
+                        id?.icon?.let { bmp ->
+                            runCatching {
+                                iconFile(a.packageName).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                                saved = true
+                            }
+                        }
+                        id?.label?.let { labelPrefs.edit().putString(a.packageName, it).apply() }
+                        if (id != null) onResult(a.packageName, id.label, saved)
+                    } finally {
+                        gate.release()
+                        onProgress(done.incrementAndGet(), todo.size)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Single-app version: tries the lightweight read first, then falls back to
+     * copying the whole APK (devices without `unzip`).
      */
     suspend fun fetchLabelAndIcon(app: AppInfo): String? = withContext(Dispatchers.IO) {
+        app.apkPath?.let { path ->
+            val id = runCatching { identity.read(app.packageName, path) }.getOrNull()
+            if (id != null && (id.label != null || id.icon != null)) {
+                id.icon?.let { bmp -> iconFile(app.packageName).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                id.label?.let { labelPrefs.edit().putString(app.packageName, it).apply() }
+                return@withContext id.label ?: app.label
+            }
+        }
         val cp = app.codePath ?: return@withContext null
         require(!cp.contains('\'')) { "Unexpected path" }
         val apk = if (cp.endsWith(".apk")) cp

@@ -71,6 +71,10 @@ data class AppInfo(
     val riskScore: Int,
     val verdict: Verdict,
     val isProtected: Boolean,
+    /** Path of the base APK on the device, from `pm list packages -f`. */
+    val apkPath: String? = null,
+    /** Bumped when a fresh icon is saved, so the UI reloads it. */
+    val iconStamp: Long = 0,
 ) {
     val isDisabled: Boolean get() = enabledState in 2..4
     val isUser: Boolean get() = !isSystem

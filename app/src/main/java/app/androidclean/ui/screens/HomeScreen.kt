@@ -65,6 +65,7 @@ fun HomeScreen(vm: MainViewModel, openApps: (AppFilter) -> Unit, openClean: () -
     val apps by vm.apps.collectAsState()
     val scan by vm.scan.collectAsState()
     val log by vm.log.collectAsState()
+    val names by vm.names.collectAsState()
     val device = (conn as? Conn.Connected)?.device ?: return
 
     val count = { f: AppFilter -> apps.count { it.matches(f) } }
@@ -100,6 +101,11 @@ fun HomeScreen(vm: MainViewModel, openApps: (AppFilter) -> Unit, openClean: () -
                 if (scan.running) {
                     LinearProgressIndicator(progress = { scan.progress }, modifier = Modifier.fillMaxWidth())
                     Text(scan.step, style = MaterialTheme.typography.bodySmall)
+                }
+                names?.let { (done, total) ->
+                    LinearProgressIndicator(progress = { done / total.toFloat() }, modifier = Modifier.fillMaxWidth())
+                    Text("Loading real app names and icons: $done of $total", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 scan.error?.let {
                     Text("Scan failed: $it", color = LocalStatus.current.danger, style = MaterialTheme.typography.bodyMedium)

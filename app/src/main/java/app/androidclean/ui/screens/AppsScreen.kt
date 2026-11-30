@@ -82,6 +82,7 @@ import app.androidclean.ui.theme.LocalStatus
 fun AppsScreen(vm: MainViewModel, initial: AppFilter) {
     val apps by vm.apps.collectAsState()
     val busy by vm.busy.collectAsState()
+    val names by vm.names.collectAsState()
     var filter by rememberSaveable { mutableStateOf(initial) }
     var query by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<String?>(null) }
@@ -116,6 +117,13 @@ fun AppsScreen(vm: MainViewModel, initial: AppFilter) {
                     label = { Text("${f.title} ${apps.count { it.matches(f) }}") },
                 )
             }
+        }
+        names?.let { (done, total) ->
+            Text(
+                "Loading real names and icons: $done of $total",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+            )
         }
         Text(
             filterHelp(filter),

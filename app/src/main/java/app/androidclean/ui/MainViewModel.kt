@@ -74,6 +74,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _busy = MutableStateFlow<Set<String>>(emptySet())
     val busy: StateFlow<Set<String>> = _busy.asStateFlow()
 
+    /** (done, total) while real names and icons are being read in the background. */
+    private val _names = MutableStateFlow<Pair<Int, Int>?>(null)
+    val names: StateFlow<Pair<Int, Int>?> = _names.asStateFlow()
+    private var namesJob: Job? = null
+
     private val _log = MutableStateFlow<List<LogEntry>>(emptyList())
     val log: StateFlow<List<LogEntry>> = _log.asStateFlow()
 
@@ -152,6 +157,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val info = runCatching { repo.readDevice(kindHint) }.getOrElse {
             _conn.value = Conn.Failed("Connected, but couldn't read the device: ${it.message}"); return
         }
+        repo.onNewConnection()
         _conn.value = Conn.Connected(info)
         _log.value = repo.log(info)
         rescan()
@@ -159,6 +165,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         scanJob?.cancel()
+        namesJob?.cancel()
         viewModelScope.launch {
             session.adb.disconnect()
             _apps.value = emptyList()
@@ -188,6 +195,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun rescan() {
         val d = device ?: return
         scanJob?.cancel()
+        namesJob?.cancel()
         scanJob = viewModelScope.launch {
             _scan.value = ScanState(running = true, step = "Starting")
             runCatching {
@@ -195,10 +203,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }.onSuccess {
                 _apps.value = it
                 _scan.value = ScanState(done = true, progress = 1f, step = "${it.count { a -> a.installed }} apps found")
+                loadNames(it)
             }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 _scan.value = ScanState(error = it.message ?: "Scan failed")
             }
+        }
+    }
+
+    private fun loadNames(list: List<AppInfo>) {
+        namesJob?.cancel()
+        namesJob = viewModelScope.launch {
+            runCatching {
+                repo.resolveIdentities(
+                    list,
+                    onProgress = { done, total -> _names.value = if (done >= total) null else done to total },
+                    onResult = { pkg, label, iconSaved ->
+                        patch(pkg) { a ->
+                            a.copy(
+                                label = label ?: a.label,
+                                iconStamp = if (iconSaved) System.currentTimeMillis() else a.iconStamp,
+                            )
+                        }
+                    },
+                )
+            }
+            _names.value = null
         }
     }
 
@@ -238,7 +268,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _busy.update { it + a.packageName }
             runCatching { repo.fetchLabelAndIcon(a) }
-                .onSuccess { label -> if (label != null) patch(a.packageName) { it.copy(label = label) } else say("Couldn't read the app's name") }
+                .onSuccess { label ->
+                    patch(a.packageName) { it.copy(label = label ?: it.label, iconStamp = System.currentTimeMillis()) }
+                    if (label == null) say("Couldn't read the app's name")
+                }
                 .onFailure { say(it.message ?: "Couldn't read the app") }
             _busy.update { it - a.packageName }
         }
